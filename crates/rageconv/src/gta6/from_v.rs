@@ -1078,6 +1078,14 @@ fn pane_draw(geos: &[Geometry], shaders: &[Shader], bone: i64, authored: Option<
     u16::try_from(index).ok()
 }
 
+fn has_exterior_glass_draw(geos: &[Geometry], shaders: &[Shader]) -> bool {
+    geos.iter().any(|g| {
+        let shader = &shaders[g.shader_index as usize];
+        shader.name_hash as u32 == 0xfa9cc069
+            && shader.extras.get("v_shader").and_then(Value::as_str) == Some("vehicle_vehglass")
+    })
+}
+
 #[test]
 fn recovered_glass_distinguishes_inner_skin_from_breakable_pane() {
     let shaders = ["vehicle_vehglass_inner", "vehicle_vehglass"].map(|source| {
@@ -1098,6 +1106,22 @@ fn recovered_glass_distinguishes_inner_skin_from_breakable_pane() {
     assert_eq!(pane_draw(&geos, &shaders, 7, None), Some(0));
     geos[1].shader_index = 1;
     assert_eq!(pane_draw(&geos, &shaders, 7, None), None);
+}
+
+#[test]
+fn level_without_exterior_glass_draw_is_recognized() {
+    let mut exterior = Shader { name_hash: 0xfa9cc069, ..Default::default() };
+    exterior.extras.set("v_shader", "vehicle_vehglass");
+    let mut inner = Shader { name_hash: 0xfa9cc069, ..Default::default() };
+    inner.extras.set("v_shader", "vehicle_vehglass_inner");
+    let geos = [0, 1].map(|shader_index| Geometry {
+        shader_index,
+        ..Default::default()
+    });
+    let shaders = [inner, exterior];
+    assert!(has_exterior_glass_draw(&geos[1..], &shaders));
+    assert!(!has_exterior_glass_draw(&geos[..1], &shaders));
+    assert!(!has_exterior_glass_draw(&[], &shaders));
 }
 
 fn physics_stage(
@@ -1247,9 +1271,20 @@ fn physics_stage(
             frag.extras.set("vehicle_glass_raw", Value::Bytes(bytes));
         } else {
             if src.extras.get("recovered_glass_raw").is_some() {
-                return Err("Recovered pane has no unique final glass draw".into());
+                let has_glass = model
+                    .as_ref()
+                    .is_some_and(|m| has_exterior_glass_draw(&m.geometries, &frag.drawable.shaders));
+                if has_glass {
+                    return Err("Recovered pane has no unique final glass draw".into());
+                }
+                report.add(
+                    "unsupported",
+                    SUB,
+                    "vehicle glass omitted: the exported LOD has no exterior glass draw",
+                );
+            } else {
+                report.add("unsupported", SUB, "vehicle glass omitted: invalid block or ambiguous pane geometry");
             }
-            report.add("unsupported", SUB, "vehicle glass omitted: invalid block or ambiguous pane geometry");
         }
     }
     report.add(
