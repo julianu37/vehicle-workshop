@@ -367,6 +367,14 @@ pub fn translate_skeleton(src: &Skeleton, joints: Option<&Value>, mut report: Op
             rep.add("approximation", SUB, format!(
                 "bone {i}: removed control characters from {original:?} -> {:?}", bone.name));
         }
+        // VI name strings are printable ASCII; a lossy source name (e.g. a U+FFFD
+        // replacement char) must not reach joaat/bone_tag as UTF-8.
+        if bone.name.chars().any(|c| !c.is_ascii()) {
+            let original = bone.name.clone();
+            bone.name = bone.name.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect();
+            rep.add("approximation", SUB, format!(
+                "bone {i}: replaced non-ASCII name characters from {original:?} -> {:?}", bone.name));
+        }
     }
     let mut tsk = translate_unique(&src, joints, rep)?;
     tsk.bone_remap = fold.iter().map(|&f| tsk.bone_remap[f]).collect();
@@ -387,6 +395,53 @@ fn bone_controls_are_removed_before_hashing_and_collisions_still_fail() {
     assert_eq!(out.skeleton.bones[1].name, "part_a");
     assert_eq!(out.skeleton.bones[1].tag, bone_tag("part_a") as i64);
     src.bones.push(bone("part_a", 0));
+    assert!(translate_skeleton(&src, None, None).unwrap_err().contains("tags collide"));
+}
+
+#[cfg(test)]
+fn named_bone(name: &str, parent: i64) -> crate::ir::Bone {
+    crate::ir::Bone {
+        name: name.into(),
+        parent,
+        translation: NdArray::from_f32(vec![3], &[0.; 3]),
+        rotation: NdArray::from_f32(vec![4], &[0., 0., 0., 1.]),
+        scale: NdArray::from_f32(vec![3], &[1.; 3]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn non_ascii_bone_names_are_replaced_before_hashing() {
+    let src = Skeleton {
+        bones: vec![named_bone("chassis", -1), named_bone("Cr\u{FFFD}ditos : SM 3D", 0)],
+        ..Default::default()
+    };
+    let mut report = ConversionReport::default();
+    let out = translate_skeleton(&src, None, Some(&mut report)).unwrap();
+    let b = &out.skeleton.bones[1];
+    assert_eq!(b.name, "Cr?ditos : SM 3D");
+    assert!(b.name.bytes().all(|c| (0x20..=0x7E).contains(&c)));
+    assert_eq!(b.name_hash, joaat(&b.name) as i64);
+    assert_eq!(b.tag, bone_tag(&b.name) as i64);
+    assert!(report.items.iter().any(|i| i.message.contains("non-ASCII")));
+}
+
+#[test]
+fn non_ascii_only_name_becomes_question_mark() {
+    let src = Skeleton { bones: vec![named_bone("root", -1), named_bone("\u{e9}", 0)], ..Default::default() };
+    let out = translate_skeleton(&src, None, None).unwrap();
+    let b = &out.skeleton.bones[1];
+    assert_eq!(b.name, "?");
+    assert_eq!(b.name_hash, joaat("?") as i64);
+    assert_eq!(b.tag, bone_tag("?") as i64);
+}
+
+#[test]
+fn non_ascii_names_that_collide_after_sanitizing_fail() {
+    let src = Skeleton {
+        bones: vec![named_bone("root", -1), named_bone("part_\u{e9}", 0), named_bone("part_?", 0)],
+        ..Default::default()
+    };
     assert!(translate_skeleton(&src, None, None).unwrap_err().contains("tags collide"));
 }
 
