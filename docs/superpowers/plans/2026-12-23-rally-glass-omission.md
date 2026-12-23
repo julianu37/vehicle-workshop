@@ -96,6 +96,8 @@ if src.extras.get("recovered_glass_raw").is_some() {
 }
 ```
 
+Implementation note: the recovered branch is wrapped in the existing `else`, not substituted for it. Non-recovered glass sources (`quarter_glass_raw`, `projected_glass_raw`, `vehicle_glass_windows`) keep their existing generic `"vehicle glass omitted: invalid block or ambiguous pane geometry"` report; a literal replacement of the whole `else` would silently drop it.
+
 - [ ] **Step 4: Run the unit test and the suite**
 
 Run: `cargo test -p rageconv`
