@@ -401,9 +401,8 @@ fn resolve_tag_collisions(src: &mut Skeleton, report: &mut ConversionReport) {
     let mut used_tags: BTreeSet<u32> = computed.iter().copied().collect();
     let mut used_names: HashSet<String> = src.bones.iter().map(|b| b.name.to_lowercase()).collect();
     for (tag, idx) in groups.iter().filter(|g| g.1.len() > 1) {
-        // Identical names that only collide after sanitization are a duplicate-
-        // name problem, not a tag-formula collision: leave them for
-        // translate_unique to reject (fold_shadowed_bones handles real duplicates).
+        // Same-name groups (created by sanitization) keep translate_unique's collision
+        // error; only distinct names that happen to hash equal are renamed here.
         let names: Vec<String> = idx.iter().map(|&i| src.bones[i].name.to_lowercase()).collect();
         if names.iter().enumerate().any(|(a, n)| names[..a].contains(n)) {
             continue;
@@ -542,6 +541,33 @@ fn collision_without_a_conforming_peer_renames_the_later_bone() {
     let out = translate_skeleton(&src, None, None).unwrap();
     assert!(out.skeleton.bones.iter().any(|b| b.name == "headlight_r"));
     assert!(out.skeleton.bones.iter().any(|b| b.name.starts_with("extra_10_")));
+}
+
+#[test]
+fn collision_without_a_conforming_member_keeps_the_first_bone() {
+    let bone = |name: &str, parent: i64, tag: i64| crate::ir::Bone {
+        name: name.into(), parent, tag,
+        translation: NdArray::from_f32(vec![3], &[0.; 3]),
+        rotation: NdArray::from_f32(vec![4], &[0., 0., 0., 1.]),
+        scale: NdArray::from_f32(vec![3], &[1.; 3]),
+        ..Default::default()
+    };
+    let src = Skeleton { bones: vec![
+        bone("chassis", -1, 0),
+        bone("extra_10", 0, 0x1111),
+        bone("headlight_r", 0, 0x2222),
+    ], ..Default::default() };
+    let mut report = ConversionReport::default();
+    let out = translate_skeleton(&src, None, Some(&mut report)).unwrap();
+    assert!(out.skeleton.bones.iter().any(|b| b.name == "extra_10"));
+    let renamed = out.skeleton.bones.iter().find(|b| b.name.starts_with("headlight_r_")).unwrap();
+    assert_eq!(renamed.tag, bone_tag(&renamed.name) as i64);
+    assert_eq!(renamed.name_hash, joaat(&renamed.name) as i64);
+    let tags: Vec<i64> = out.skeleton.bones.iter().map(|b| b.tag).collect();
+    let unique: std::collections::BTreeSet<i64> = tags.iter().copied().collect();
+    assert_eq!(unique.len(), tags.len());
+    assert!(report.items.iter().any(|i| i.message.contains("headlight_r")
+        && i.message.contains("extra_10") && i.message.contains("collides")));
 }
 
 #[test]
